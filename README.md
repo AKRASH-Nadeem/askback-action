@@ -37,13 +37,13 @@ Not measured does not by itself fail the job: read the count, or set `fail-on-un
 | `format` | `json,html` | `json,html,xlsx,md,junit,sarif`. `json` and `md` are always written. `xlsx` needs the `excel` extra in `askback-package`. |
 | `redaction` | `ci` | `ci` or `metrics_only`. `full` is refused. Overrides the config. |
 | `baseline` | none | A baseline file; a regression against it is exit 2. |
-| `fail-on-unmeasured` | `false` | askback's `--fail-on-unmeasured`: exit 1 for a run that would pass with anything unmeasured. Needs an askback newer than 0.2.0. |
+| `fail-on-unmeasured` | `false` | askback's `--fail-on-unmeasured`: exit 1 for a run that would pass with anything unmeasured. Needs askback 0.2.1 or later. |
 | `upload-sarif` | `false` | Needs `security-events: write`; fails on a pull request from a fork. |
 | `pr-comment` | `false` | A new comment on each run. Needs `pull-requests: write`; fails on a fork. |
 | `github-token` | `github.token` | For the comment. |
 | `working-directory` | `.` | Relative paths in the config are read from here. |
 | `python-version` | `3.12` | For askback only; the job's Python is unchanged. |
-| `askback-package` | `askback[http]==0.2.0` | What pip installs. |
+| `askback-package` | `askback[http]==0.2.1` | What pip installs. |
 
 `ci` redaction does **not** promise that a reply excerpt is free of internal content, and the log of
 a public repository is public. Where the answer itself is sensitive, use `metrics_only`.
@@ -67,7 +67,7 @@ the runner's temporary directory). To keep the reports:
 
 ## Which askback
 
-The default is askback 0.2.0 from PyPI. Do not go back to 0.1.0: checks in it passed without their
+The default is askback 0.2.1 from PyPI. Do not go back to 0.1.0: checks in it passed without their
 input. askback's dependencies are resolved at run time and are not pinned.
 
 Linux runners are what CI tests.

@@ -26,7 +26,7 @@ inputs:
   fail-on-unmeasured:
     description: >-
       "true" passes askback's `--fail-on-unmeasured`: a run that would pass fails with exit 1
-      when any check, case or sample was unmeasured. Needs an askback newer than 0.2.0.
+      when any check, case or sample was unmeasured. Needs askback 0.2.1 or later.
     default: "false"
   upload-sarif:
     description: >-
@@ -50,8 +50,8 @@ inputs:
   askback-package:
     description: >-
       What pip installs, from PyPI. Add the extra your adapter needs here, for example
-      `askback[socketio]==0.2.0`.
-    default: "askback[http]==0.2.0"
+      `askback[socketio]==0.2.1`.
+    default: "askback[http]==0.2.1"
 
 outputs:
   exit-code:
