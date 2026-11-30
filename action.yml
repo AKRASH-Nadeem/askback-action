@@ -25,8 +25,8 @@ inputs:
     default: ""
   fail-on-unmeasured:
     description: >-
-      "true" fails a run that askback passed when any check, sample or case was unmeasured: the
-      rule of askback's pytest flag `--askback-fail-on-unmeasured`. Installs pytest beside askback.
+      "true" passes askback's `--fail-on-unmeasured`: a run that would pass fails with exit 1
+      when any check, case or sample was unmeasured. Needs askback 0.2.1 or later.
     default: "false"
   upload-sarif:
     description: >-
@@ -50,13 +50,13 @@ inputs:
   askback-package:
     description: >-
       What pip installs, from PyPI. Add the extra your adapter needs here, for example
-      `askback[socketio]==0.2.0`.
-    default: "askback[http]==0.2.0"
+      `askback[socketio]==0.2.1`.
+    default: "askback[http]==0.2.1"
 
 outputs:
   exit-code:
     description: >-
-      0 passed, 1 a gate failed (or fail-on-unmeasured did), 2 regression against the baseline,
+      0 passed, 1 a gate failed, 2 regression against the baseline,
       3 could not be judged.
     value: ${{ steps.run.outputs.exit-code }}
   pass-rate:
