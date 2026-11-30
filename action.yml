@@ -50,8 +50,8 @@ inputs:
   askback-package:
     description: >-
       What pip installs, from PyPI. Add the extra your adapter needs here, for example
-      `askback[socketio]==0.2.1`.
-    default: "askback[http]==0.2.1"
+      `askback[socketio]==0.2.2`.
+    default: "askback[http]==0.2.2"
 
 outputs:
   exit-code:
