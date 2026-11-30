@@ -1,9 +1,8 @@
 """The action's one script: install askback, run it, report, and exit with its exit code.
 
 The job's result is askback's exit code. A written report is never evidence of success: a run
-that failed its gates writes one too. Two things overrule a pass, never a failure: exit 0
-without the reports that were asked for becomes exit 3, because nothing can be shown to have
-been measured, and `fail-on-unmeasured` turns it into exit 1.
+that failed its gates writes one too. The reverse does count against a run: exit 0 without the
+reports that were asked for becomes exit 3, because nothing can be shown to have been measured.
 
 Standard library only.
 """
@@ -20,7 +19,7 @@ import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
-EXIT_OK, EXIT_FAILED, EXIT_ERROR = 0, 1, 3
+EXIT_OK, EXIT_ERROR = 0, 3
 MEANING = {
     0: "passed",
     1: "a gate failed",
@@ -34,19 +33,6 @@ STEM = "askback"
 #: GitHub drops a job summary over 1 MiB whole.
 _MAX_GATE_TEXT = 100_000
 _MAX_COMMENT = 60_000
-_MAX_UNMEASURED_LINES = 50
-#: Installed only for `fail-on-unmeasured`: askback's pytest plugin imports it. The version
-#: askback's own constraints.txt pins.
-PYTEST = "pytest==9.2.0"
-#: Run by the Python askback is installed in. The plugin's own function, so the input and
-#: `--askback-fail-on-unmeasured` cannot come to disagree about what unmeasured means.
-UNMEASURED = """
-import json, sys
-from askback.evaluation.results import RunReport
-from askback.pytest_plugin import unmeasured
-with open(sys.argv[1], encoding="utf-8") as handle:
-    print(json.dumps(unmeasured(RunReport.from_dict(json.load(handle)))))
-"""
 
 
 class InputError(Exception):
@@ -91,6 +77,8 @@ def build_arguments(env: Mapping[str, str], reports: Path) -> tuple[list[str], l
         f"--reports-dir={reports}",
         f"--name={STEM}",
     ]
+    if flag(env, "INPUT_FAIL_ON_UNMEASURED"):
+        args.append("--fail-on-unmeasured")
     args += [f"--suite={s}" for s in re.split(r"[,\s]+", env.get("INPUT_SUITES", "")) if s]
     if baseline := env.get("INPUT_BASELINE", "").strip():
         args += ["--compare-baseline", f"--baseline={baseline}"]
@@ -191,67 +179,20 @@ def stream(command: list[str], cwd: Path, env: Mapping[str, str]) -> tuple[int, 
         print(f"\n::{token}::", flush=True)
 
 
-def install(package: str, work: Path, env: Mapping[str, str], extra: list[str]) -> Path:
-    """askback in a virtualenv of its own, so the caller's environment is not changed.
-
-    Returns the directory holding the virtualenv's executables.
-    """
+def install(package: str, work: Path, env: Mapping[str, str]) -> Path:
+    """askback in a virtualenv of its own, so the caller's environment is not changed."""
     if not package:
         raise InputError("askback-package is empty.")
     venv = work / "venv"
     scripts = venv / ("Scripts" if os.name == "nt" else "bin")
     for command in (
         [sys.executable, "-m", "venv", str(venv)],
-        [str(scripts / "python"), "-m", "pip", "install", "--quiet", package, *extra],
+        [str(scripts / "python"), "-m", "pip", "install", "--quiet", package],
     ):
         code, _ = stream(command, work, env)
         if code != 0:
             raise InputError(f"could not install askback (exit {code}); the log says why.")
-    return scripts
-
-
-def find_unmeasured(
-    checker: list[str], report: Path, cwd: Path, env: Mapping[str, str]
-) -> list[str] | None:
-    """What went unmeasured, or None when that could not be found out."""
-    try:
-        done = subprocess.run(
-            [*checker, str(report)],
-            cwd=cwd,
-            env=dict(env),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-        )
-        lines = json.loads(done.stdout)
-        if not isinstance(lines, list):
-            raise TypeError("unexpected answer")
-    except (OSError, TypeError, ValueError, subprocess.CalledProcessError) as exc:
-        detail = getattr(exc, "stderr", "") or str(exc)
-        print(f"::error title=askback::Could not look for unmeasured checks: {_escape(detail[-2000:])}")
-        return None
-    return [str(line) for line in lines]
-
-
-def apply_strictness(
-    code: int, found: list[str] | None, notes: list[str]
-) -> int:
-    """The exit code with `fail-on-unmeasured` on. It overrules a pass and nothing else."""
-    if found is None:
-        notes.append("fail-on-unmeasured is on and could not be applied.")
-        return code or EXIT_ERROR
-    if not found:
-        return code
-    token = secrets.token_hex(16)
-    shown = found[:_MAX_UNMEASURED_LINES]
-    if len(found) > len(shown):
-        shown.append(f"and {len(found) - len(shown)} more, in the JSON report")
-    # The lines carry reasons from the report, so workflow commands are off around them.
-    print("\n".join([f"::stop-commands::{token}", *shown, f"::{token}::"]), flush=True)
-    passed = " askback's own gates passed." if code == EXIT_OK else ""
-    notes.append(f"fail-on-unmeasured: {len(found)} unmeasured.{passed}")
-    return code or EXIT_FAILED
+    return scripts / "askback"
 
 
 def append(env: Mapping[str, str], name: str, text: str) -> None:
@@ -259,10 +200,8 @@ def append(env: Mapping[str, str], name: str, text: str) -> None:
         handle.write(text)
 
 
-def run(
-    env: Mapping[str, str], executable: list[str] | None = None, checker: list[str] | None = None
-) -> int:
-    """Everything the `run` step does. `executable` and `checker` replace the install, in tests."""
+def run(env: Mapping[str, str], executable: list[str] | None = None) -> int:
+    """Everything the `run` step does. `executable` replaces the install, for tests."""
     work = Path(tempfile.mkdtemp(prefix="askback-", dir=env.get("RUNNER_TEMP") or None))
     # Fresh for every invocation, so a report left by an earlier one is never read as this one's.
     reports = work / "reports"
@@ -275,14 +214,8 @@ def run(
         if not cwd.is_dir():
             raise InputError(f"working-directory {cwd.name!r} is not a directory.")
         comment = flag(env, "INPUT_PR_COMMENT")
-        strict = flag(env, "INPUT_FAIL_ON_UNMEASURED")
         child = {**env, "CI": "true", "PYTHONUTF8": "1"}
-        command = executable
-        if command is None:
-            package = env.get("INPUT_PACKAGE", "").strip()
-            scripts = install(package, work, child, [PYTEST] if strict else [])
-            command = [str(scripts / "askback")]
-            checker = [str(scripts / "python"), "-I", "-c", UNMEASURED]
+        command = executable or [str(install(env.get("INPUT_PACKAGE", "").strip(), work, child))]
         code, output = stream([*command, *args], cwd, child)
         if code < 0:
             notes.append(f"askback was killed by signal {-code}.")
@@ -304,9 +237,6 @@ def run(
             outputs["pass-rate"] = str(counts["pass_rate"])
         if report_file(reports, "md").is_file():
             markdown = report_file(reports, "md").read_text(encoding="utf-8")
-        if strict and counts is not None:
-            found = find_unmeasured(checker, json_report, work, child) if checker else None
-            code = apply_strictness(code, found, notes)
         sarif = report_file(reports, "sarif")
         if flag(env, "INPUT_UPLOAD_SARIF") and sarif.is_file():
             outputs["sarif-path"] = str(sarif)

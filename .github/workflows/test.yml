@@ -145,18 +145,3 @@ jobs:
           # 1, not 3: failed for the unmeasured checks, not because they could not be looked for.
           test "$CODE" = 1
           grep -q '"unmeasured_checks": [1-9]' "$REPORT"
-
-      - name: The pytest plugin's flag gives the same two answers
-        working-directory: askback
-        run: |
-          python3 -m venv "$RUNNER_TEMP/plugin"
-          "$RUNNER_TEMP/plugin/bin/pip" install --quiet "askback[http]==0.2.0" "pytest==9.2.0"
-          # `-o pythonpath=`: the installed release, not the checkout's `src`.
-          run_plugin() {
-            "$RUNNER_TEMP/plugin/bin/pytest" examples/toy-agent/suites -p no:cacheprovider -o pythonpath= \
-              --askback-config examples/toy-agent/config.yaml "$@"
-          }
-          run_plugin
-          rc=0
-          run_plugin --askback-fail-on-unmeasured || rc=$?
-          test "$rc" = 1

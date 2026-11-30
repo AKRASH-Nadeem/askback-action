@@ -34,14 +34,6 @@ sys.exit(int(os.environ["FAKE_EXIT"]))
 """
 
 
-CHECKER = """
-import os, sys
-if os.environ["FAKE_UNMEASURED"] == "crash":
-    sys.exit(1)
-print(os.environ["FAKE_UNMEASURED"])
-"""
-
-
 def report(checks: int = 2, unmeasured: int = 0, incomplete: bool = False) -> str:
     data = {
         "summary": {
@@ -61,15 +53,13 @@ def report(checks: int = 2, unmeasured: int = 0, incomplete: bool = False) -> st
 class Run(unittest.TestCase):
     def go(
         self, exit_code: int = 0, writes: str = "json,html,md", body: str | None = None,
-        unmeasured: str = "[]", **inputs: str
+        **inputs: str
     ) -> tuple[int, dict[str, str], str, str]:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         work = Path(temp.name)
         fake = work / "fake.py"
         fake.write_text(FAKE, encoding="utf-8")
-        checker = work / "checker.py"
-        checker.write_text(CHECKER, encoding="utf-8")
         env = {
             **action.os.environ,
             "RUNNER_TEMP": str(work),
@@ -83,7 +73,6 @@ class Run(unittest.TestCase):
             "INPUT_UPLOAD_SARIF": "false",
             "INPUT_PR_COMMENT": "false",
             "INPUT_FAIL_ON_UNMEASURED": "false",
-            "FAKE_UNMEASURED": unmeasured,
             "INPUT_WORKING_DIRECTORY": str(work),
             "FAKE_EXIT": str(exit_code),
             "FAKE_WRITES": writes,
@@ -92,7 +81,7 @@ class Run(unittest.TestCase):
         }
         log = io.StringIO()
         with contextlib.redirect_stdout(log):
-            code = action.run(env, [sys.executable, str(fake)], [sys.executable, str(checker)])
+            code = action.run(env, [sys.executable, str(fake)])
         outputs = dict(
             line.split("=", 1) for line in (work / "output").read_text("utf-8").splitlines()
         )
@@ -139,24 +128,6 @@ class Run(unittest.TestCase):
     def test_an_incomplete_run_has_no_pass_rate(self) -> None:
         self.assertEqual(self.go(3, body=report(incomplete=True))[1]["pass-rate"], "")
 
-    def test_fail_on_unmeasured_overrules_a_pass(self) -> None:
-        code, outputs, summary, _ = self.go(0, unmeasured='["c: x"]', fail_on_unmeasured="true")
-        self.assertEqual((code, outputs["exit-code"]), (1, "1"))
-        self.assertIn("fail-on-unmeasured: 1 unmeasured. askback's own gates passed.", summary)
-
-    def test_fail_on_unmeasured_is_off_by_default_and_passes_a_fully_measured_run(self) -> None:
-        self.assertEqual(self.go(0, unmeasured='["c: x"]')[0], 0)
-        self.assertEqual(self.go(0, fail_on_unmeasured="true")[0], 0)
-
-    def test_fail_on_unmeasured_that_cannot_be_applied_does_not_pass(self) -> None:
-        for answer in ("crash", "not json", '{"a": 1}'):
-            with self.subTest(answer):
-                self.assertEqual(self.go(0, unmeasured=answer, fail_on_unmeasured="true")[0], 3)
-
-    def test_fail_on_unmeasured_leaves_a_failure_code_alone(self) -> None:
-        for answer in ('["c: x"]', "crash"):
-            self.assertEqual(self.go(2, unmeasured=answer, fail_on_unmeasured="true")[0], 2)
-
     def test_refused_inputs_never_run(self) -> None:
         for inputs in (
             {"redaction": "full"},
@@ -192,6 +163,12 @@ class Run(unittest.TestCase):
 
 
 class Arguments(unittest.TestCase):
+    def test_fail_on_unmeasured_is_askbacks_flag_and_off_by_default(self) -> None:
+        env = {"INPUT_CONFIG": "c.yaml"}
+        self.assertNotIn("--fail-on-unmeasured", action.build_arguments(env, Path("r"))[0])
+        env["INPUT_FAIL_ON_UNMEASURED"] = "true"
+        self.assertIn("--fail-on-unmeasured", action.build_arguments(env, Path("r"))[0])
+
     def test_redaction_defaults_to_ci_and_overrides_the_config(self) -> None:
         args, _ = action.build_arguments({"INPUT_CONFIG": "c.yaml"}, Path("r"))
         self.assertIn("--redaction=ci", args)
@@ -218,8 +195,6 @@ class Metadata(unittest.TestCase):
         pinned = re.findall(r'default: "askback\[http\]==([\d.]+)"', action_yml)
         self.assertEqual(len(pinned), 1)
         self.assertEqual(re.findall(r"ref: [0-9a-f]{40} # askback v([\d.]+)", workflow), pinned)
-        self.assertIn(f'"askback[http]=={pinned[0]}"', workflow)
-        self.assertIn(f'"{action.PYTEST}"', workflow)
 
 
 if __name__ == "__main__":

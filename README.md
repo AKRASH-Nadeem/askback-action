@@ -37,7 +37,7 @@ Not measured does not by itself fail the job: read the count, or set `fail-on-un
 | `format` | `json,html` | `json,html,xlsx,md,junit,sarif`. `json` and `md` are always written. `xlsx` needs the `excel` extra in `askback-package`. |
 | `redaction` | `ci` | `ci` or `metrics_only`. `full` is refused. Overrides the config. |
 | `baseline` | none | A baseline file; a regression against it is exit 2. |
-| `fail-on-unmeasured` | `false` | Fails a run askback passed if anything was unmeasured, as the pytest plugin's `--askback-fail-on-unmeasured` does. Installs pytest beside askback. |
+| `fail-on-unmeasured` | `false` | askback's `--fail-on-unmeasured`: exit 1 for a run that would pass with anything unmeasured. Needs an askback newer than 0.2.0. |
 | `upload-sarif` | `false` | Needs `security-events: write`; fails on a pull request from a fork. |
 | `pr-comment` | `false` | A new comment on each run. Needs `pull-requests: write`; fails on a fork. |
 | `github-token` | `github.token` | For the comment. |
