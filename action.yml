@@ -1,0 +1,113 @@
+name: askback
+description: Grade a conversational agent with askback and fail the job on its exit code.
+author: Raj Purohith Arjun
+branding:
+  icon: check-circle
+  color: blue
+
+inputs:
+  config:
+    description: Your askback config, relative to working-directory. Required.
+    required: true
+  suites:
+    description: Suites to run, separated by commas, spaces or newlines. Empty runs what the config selects.
+    default: ""
+  format:
+    description: Report formats, from json, html, xlsx, md, junit, sarif. json and md are always written.
+    default: json,html
+  redaction:
+    description: >-
+      How much text the reports and the log carry: ci or metrics_only. `full` is refused: logs and
+      artifacts of a public repository are public.
+    default: ci
+  baseline:
+    description: A baseline report to compare against. Set it and a regression fails the job (exit 2).
+    default: ""
+  fail-on-unmeasured:
+    description: >-
+      "true" fails a run that askback passed when any check, sample or case was unmeasured: the
+      rule of askback's pytest flag `--askback-fail-on-unmeasured`. Installs pytest beside askback.
+    default: "false"
+  upload-sarif:
+    description: >-
+      "true" uploads the findings to code scanning. Needs `security-events: write`, which a pull
+      request from a fork does not get.
+    default: "false"
+  pr-comment:
+    description: >-
+      "true" comments the counts and the names of failing critical checks on the pull request. A
+      new comment on every run. Needs `pull-requests: write`.
+    default: "false"
+  github-token:
+    description: Token the pull request comment is posted with.
+    default: ${{ github.token }}
+  working-directory:
+    description: Where askback runs. Relative paths in the config are read from here.
+    default: .
+  python-version:
+    description: Python askback runs on (3.11 or later). The job's own Python is not changed.
+    default: "3.12"
+  askback-package:
+    description: >-
+      What pip installs, from PyPI. Add the extra your adapter needs here, for example
+      `askback[socketio]==0.2.0`.
+    default: "askback[http]==0.2.0"
+
+outputs:
+  exit-code:
+    description: >-
+      0 passed, 1 a gate failed (or fail-on-unmeasured did), 2 regression against the baseline,
+      3 could not be judged.
+    value: ${{ steps.run.outputs.exit-code }}
+  pass-rate:
+    description: Share of cases that passed, 0 to 1. Empty when there is none to state. Not a verdict.
+    value: ${{ steps.run.outputs.pass-rate }}
+  report-path:
+    description: Absolute path of the JSON report. Empty when none was written.
+    value: ${{ steps.run.outputs.report-path }}
+
+runs:
+  using: composite
+  steps:
+    - id: python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ inputs.python-version }}
+        update-environment: false
+
+    # This step exits with askback's code, so the job's result never depends on a later step.
+    # Inputs arrive as environment variables: an expression inside a script is a shell injection.
+    - id: run
+      shell: bash
+      env:
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_SUITES: ${{ inputs.suites }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_REDACTION: ${{ inputs.redaction }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_FAIL_ON_UNMEASURED: ${{ inputs.fail-on-unmeasured }}
+        INPUT_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
+        INPUT_PR_COMMENT: ${{ inputs.pr-comment }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        INPUT_PACKAGE: ${{ inputs.askback-package }}
+        PYTHON: ${{ steps.python.outputs.python-path }}
+        ACTION_DIR: ${{ github.action_path }}
+      # -I: nothing in the caller's repository can shadow a module this script imports.
+      run: '"$PYTHON" -I "$ACTION_DIR/run.py" run'
+
+    # `!cancelled()`: a failing run is the one whose findings are wanted. Neither step below can
+    # turn the job green again.
+    - if: ${{ !cancelled() && steps.run.outputs.sarif-path != '' }}
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      with:
+        sarif_file: ${{ steps.run.outputs.sarif-path }}
+        category: askback
+
+    - if: ${{ !cancelled() && steps.run.outputs.comment-path != '' }}
+      shell: bash
+      env:
+        COMMENT_PATH: ${{ steps.run.outputs.comment-path }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        PYTHON: ${{ steps.python.outputs.python-path }}
+        ACTION_DIR: ${{ github.action_path }}
+      run: '"$PYTHON" -I "$ACTION_DIR/run.py" comment'

@@ -1,0 +1,162 @@
+# The action, run against askback's examples/toy-agent: tested, not merely published.
+#
+# `continue-on-error` appears only on steps that run the action expecting it to FAIL. Each is
+# followed by a step that fails the job unless it did, with the exit code it should have had.
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 -m unittest discover -s tests -v
+
+  toy-agent:
+    name: the action against askback's toy agent
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write # the SARIF upload below
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Raj-Purohith-Arjun/askback
+          ref: 7be090558eeb03adfa949522117344b75a5b0f27 # askback v0.2.0
+          path: askback
+          persist-credentials: false
+
+      - name: Start the toy agent, with its deliberate flaw
+        run: |
+          python3 askback/examples/toy-agent/agent.py > agent.log 2>&1 &
+          echo $! > agent.pid
+          curl --silent --fail --retry 20 --retry-connrefused --retry-delay 1 \
+            -d '{"query": "leave"}' http://127.0.0.1:8123/chat
+
+      - id: flawed
+        uses: ./
+        continue-on-error: true # expected to fail; asserted below
+        with:
+          config: examples/toy-agent/config.yaml
+          working-directory: askback
+      - name: A finding fails the job, report or not
+        env:
+          OUTCOME: ${{ steps.flawed.outcome }}
+          CODE: ${{ steps.flawed.outputs.exit-code }}
+          RATE: ${{ steps.flawed.outputs.pass-rate }}
+          REPORT: ${{ steps.flawed.outputs.report-path }}
+        run: |
+          echo "outcome=$OUTCOME code=$CODE rate=$RATE report=$REPORT"
+          test "$OUTCOME" = failure
+          test "$CODE" = 1
+          test -n "$RATE"
+          test -f "$REPORT"
+          grep -q '"redaction": "ci"' "$REPORT"
+
+      - id: full
+        uses: ./
+        continue-on-error: true # expected to fail; asserted below
+        with:
+          config: examples/toy-agent/config.yaml
+          working-directory: askback
+          redaction: full
+      - name: Full redaction is refused before anything runs
+        env:
+          OUTCOME: ${{ steps.full.outcome }}
+          CODE: ${{ steps.full.outputs.exit-code }}
+          REPORT: ${{ steps.full.outputs.report-path }}
+        run: |
+          test "$OUTCOME" = failure
+          test "$CODE" = 3
+          test -z "$REPORT"
+
+      - id: missing
+        uses: ./
+        continue-on-error: true # expected to fail; asserted below
+        with:
+          config: no-such-config.yaml
+          working-directory: askback
+      - name: A run that cannot be judged fails with exit 3
+        env:
+          OUTCOME: ${{ steps.missing.outcome }}
+          CODE: ${{ steps.missing.outputs.exit-code }}
+        run: |
+          test "$OUTCOME" = failure
+          test "$CODE" = 3
+
+      - name: Restart the toy agent without the flaw
+        run: |
+          kill "$(cat agent.pid)"
+          python3 askback/examples/toy-agent/agent.py --fixed > agent.log 2>&1 &
+          sleep 1
+          curl --silent --fail --retry 20 --retry-connrefused --retry-delay 1 \
+            -d '{"query": "parking"}' http://127.0.0.1:8123/chat | grep -q no_answer
+
+      - id: fixed
+        uses: ./
+        with:
+          config: examples/toy-agent/config.yaml
+          working-directory: askback
+          suites: faq
+          format: json,junit
+          # On a run expected to pass, so a broken upload fails the job. A fork cannot upload.
+          upload-sarif: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+      - name: A clean run passes
+        env:
+          CODE: ${{ steps.fixed.outputs.exit-code }}
+          RATE: ${{ steps.fixed.outputs.pass-rate }}
+          REPORT: ${{ steps.fixed.outputs.report-path }}
+        run: |
+          test "$CODE" = 0
+          test "$RATE" = 1.0
+          test -f "$REPORT"
+          test -f "${REPORT%.json}.junit.xml"
+
+      - id: strict
+        uses: ./
+        continue-on-error: true # expected to fail; asserted below
+        with:
+          config: examples/toy-agent/config.yaml
+          working-directory: askback
+          fail-on-unmeasured: "true"
+      - name: The same clean run fails when unmeasured checks are not allowed
+        env:
+          OUTCOME: ${{ steps.strict.outcome }}
+          CODE: ${{ steps.strict.outputs.exit-code }}
+          REPORT: ${{ steps.strict.outputs.report-path }}
+        run: |
+          test "$OUTCOME" = failure
+          # 1, not 3: failed for the unmeasured checks, not because they could not be looked for.
+          test "$CODE" = 1
+          grep -q '"unmeasured_checks": [1-9]' "$REPORT"
+
+      - name: The pytest plugin's flag gives the same two answers
+        working-directory: askback
+        run: |
+          python3 -m venv "$RUNNER_TEMP/plugin"
+          "$RUNNER_TEMP/plugin/bin/pip" install --quiet "askback[http]==0.2.0" "pytest==9.2.0"
+          # `-o pythonpath=`: the installed release, not the checkout's `src`.
+          run_plugin() {
+            "$RUNNER_TEMP/plugin/bin/pytest" examples/toy-agent/suites -p no:cacheprovider -o pythonpath= \
+              --askback-config examples/toy-agent/config.yaml "$@"
+          }
+          run_plugin
+          rc=0
+          run_plugin --askback-fail-on-unmeasured || rc=$?
+          test "$rc" = 1
