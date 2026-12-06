@@ -145,3 +145,25 @@ jobs:
           # 1, not 3: failed for the unmeasured checks, not because they could not be looked for.
           test "$CODE" = 1
           grep -q '"unmeasured_checks": [1-9]' "$REPORT"
+
+  missing-package:
+    name: a missing package version fails after retries
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: install-fail
+        uses: ./
+        continue-on-error: true # expected to fail; asserted below
+        with:
+          config: askback.yaml
+          askback-package: askback[http]==0.0.0.dev999999
+      - name: A missing package version fails with exit 3 after retries
+        env:
+          OUTCOME: ${{ steps.install-fail.outcome }}
+          CODE: ${{ steps.install-fail.outputs.exit-code }}
+          REPORT: ${{ steps.install-fail.outputs.report-path }}
+        run: |
+          test "$OUTCOME" = failure
+          test "$CODE" = 3
+          test -z "$REPORT"
