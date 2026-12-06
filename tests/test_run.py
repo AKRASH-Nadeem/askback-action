@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -195,6 +196,66 @@ class Metadata(unittest.TestCase):
         pinned = re.findall(r'default: "askback\[http\]==([\d.]+)"', action_yml)
         self.assertEqual(len(pinned), 1)
         self.assertEqual(re.findall(r"ref: [0-9a-f]{40} # askback v([\d.]+)", workflow), pinned)
+
+
+class Install(unittest.TestCase):
+    def test_empty_package_raises_input_error(self) -> None:
+        with mock.patch.object(action, "stream") as stream:
+            with self.assertRaises(action.InputError):
+                action.install("", Path("/tmp/work"), {})
+            stream.assert_not_called()
+
+    def test_venv_failure_does_not_retry(self) -> None:
+        with (
+            mock.patch.object(action, "stream", return_value=(1, "venv error")) as stream,
+            mock.patch.object(action.time, "sleep") as sleep,
+        ):
+            with self.assertRaises(action.InputError):
+                action.install("askback==0.2.2", Path("/tmp/work"), {})
+            self.assertEqual(stream.call_count, 1)
+            sleep.assert_not_called()
+
+    def test_succeeds_on_first_attempt(self) -> None:
+        with (
+            mock.patch.object(action, "stream", return_value=(0, "")) as stream,
+            mock.patch.object(action.time, "sleep") as sleep,
+        ):
+            exe = action.install("askback==0.2.2", Path("/tmp/work"), {})
+            self.assertEqual(exe.name, "askback")
+            self.assertEqual(stream.call_count, 2)
+            sleep.assert_not_called()
+
+    def test_succeeds_on_retry(self) -> None:
+        results = [(0, ""), (1, "err1"), (1, "err2"), (1, "err3"), (0, "ok")]
+        with (
+            mock.patch.object(action, "stream", side_effect=results) as stream,
+            mock.patch.object(action.time, "sleep") as sleep,
+            contextlib.redirect_stdout(io.StringIO()) as log,
+        ):
+            exe = action.install("askback==0.2.2", Path("/tmp/work"), {})
+            self.assertEqual(exe.name, "askback")
+            self.assertEqual(stream.call_count, 5)
+            self.assertEqual([c.args[0] for c in sleep.call_args_list], [10, 30, 60])
+            output = log.getvalue()
+            self.assertIn("attempt 1/4 failed", output)
+            self.assertIn("attempt 2/4 failed", output)
+            self.assertIn("attempt 3/4 failed", output)
+
+    def test_fails_after_all_attempts(self) -> None:
+        results = [(0, ""), (1, "err1"), (1, "err2"), (1, "err3"), (1, "err4")]
+        with (
+            mock.patch.object(action, "stream", side_effect=results) as stream,
+            mock.patch.object(action.time, "sleep") as sleep,
+            contextlib.redirect_stdout(io.StringIO()) as log,
+        ):
+            with self.assertRaises(action.InputError) as ctx:
+                action.install("askback==0.2.2", Path("/tmp/work"), {})
+            self.assertIn("4 attempts", str(ctx.exception))
+            self.assertEqual(stream.call_count, 5)
+            self.assertEqual([c.args[0] for c in sleep.call_args_list], [10, 30, 60])
+            output = log.getvalue()
+            for attempt in range(1, 5):
+                self.assertIn(f"attempt {attempt}/4 failed", output)
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -33,6 +34,7 @@ STEM = "askback"
 #: GitHub drops a job summary over 1 MiB whole.
 _MAX_GATE_TEXT = 100_000
 _MAX_COMMENT = 60_000
+INSTALL_WAITS = (10, 30, 60)
 
 
 class InputError(Exception):
@@ -185,14 +187,26 @@ def install(package: str, work: Path, env: Mapping[str, str]) -> Path:
         raise InputError("askback-package is empty.")
     venv = work / "venv"
     scripts = venv / ("Scripts" if os.name == "nt" else "bin")
-    for command in (
-        [sys.executable, "-m", "venv", str(venv)],
-        [str(scripts / "python"), "-m", "pip", "install", "--quiet", package],
-    ):
-        code, _ = stream(command, work, env)
-        if code != 0:
-            raise InputError(f"could not install askback (exit {code}); the log says why.")
-    return scripts / "askback"
+    code, _ = stream([sys.executable, "-m", "venv", str(venv)], work, env)
+    if code != 0:
+        raise InputError(f"could not install askback (exit {code}); the log says why.")
+    pip_cmd = [str(scripts / "python"), "-m", "pip", "install", "--quiet", package]
+    attempts = len(INSTALL_WAITS) + 1
+    for attempt, wait in enumerate((*INSTALL_WAITS, None), start=1):
+        code, _ = stream(pip_cmd, work, env)
+        if code == 0:
+            return scripts / "askback"
+        if wait is not None:
+            print(
+                f"pip install attempt {attempt}/{attempts} failed (exit {code}); retrying in {wait}s...",
+                flush=True,
+            )
+            time.sleep(wait)
+        else:
+            print(f"pip install attempt {attempt}/{attempts} failed (exit {code}).", flush=True)
+    raise InputError(
+        f"could not install askback after {attempts} attempts (exit {code}); the log says why."
+    )
 
 
 def append(env: Mapping[str, str], name: str, text: str) -> None:
